@@ -1,0 +1,10 @@
+case value corrections conflicts stored_chars
+short 3 1 0 10
+crosses_cap 5 0 0 800
+long 5 0 0 800
+long_stdout 5 0 0 800
+long_3_samples 5 0 0 800
+conflicting 2 1 0 800
+already_agrees 5 0 0 800
+no_total 5 0 0 800
+option_off 5 0 0 800
