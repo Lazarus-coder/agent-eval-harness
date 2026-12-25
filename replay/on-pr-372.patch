@@ -1,5 +1,5 @@
 diff --git a/skills/eval-run/scripts/score.py b/skills/eval-run/scripts/score.py
-index fe7101a..00d5f42 100644
+index fe7101a..157f9f8 100644
 --- a/skills/eval-run/scripts/score.py
 +++ b/skills/eval-run/scripts/score.py
 @@ -2191,8 +2191,19 @@ class JudgeOutcome(tuple):
@@ -32,7 +32,38 @@ index fe7101a..00d5f42 100644
      finally:
          shutil.rmtree(workspace, ignore_errors=True)
 
-@@ -3909,18 +3919,20 @@ def score_cases(judges, case_dirs, config, run_id=None, samples_override=None, r
+@@ -3365,22 +3375,23 @@ def _reconcile_rationale_score(value, rationale, pattern, corrections, sample,
+             or not isinstance(value, (int, float))
+             or not isinstance(rationale, str) or not rationale):
+         return value
+-    values = []
+-    for m in pattern.findall(rationale):
++    # A long rubric can repeat a total many times. Keep only distinct scores.
++    values = set()
++    for match in pattern.finditer(rationale):
+         try:
+-            v = float(m)
++            v = float(match.group(1))
+         except (TypeError, ValueError):
+             continue
+         if math.isfinite(v):
+-            values.append(v)
++            values.add(v)
+     if not values:
+         return value
+-    if len(set(values)) > 1:
++    if len(values) > 1:
+         if conflicts is not None:
+             conflicts.append({"sample": sample, "returned": value,
+-                              "stated": sorted(set(values))})
++                              "stated": sorted(values)})
+         return value
+-    stated = values[0]
++    stated = values.pop()
+     if bounds and bounds[2] and not stated.is_integer():
+         # An integer scale: a fractional stated total ("TOTAL: 8.5/10" under a
+         # decimal-capturing pattern) is not a score this judge can return, and
+@@ -3909,18 +3920,20 @@ def score_cases(judges, case_dirs, config, run_id=None, samples_override=None, r
              staging_skips = []
 
              def _run_scorer():
@@ -58,7 +89,7 @@ index fe7101a..00d5f42 100644
                  except Exception:
                      usage = _pop_judge_usage()
                      if usage:
-@@ -3955,17 +3967,17 @@ def score_cases(judges, case_dirs, config, run_id=None, samples_override=None, r
+@@ -3955,17 +3968,17 @@ def score_cases(judges, case_dirs, config, run_id=None, samples_override=None, r
                      runs = []
                      for i in range(n):
                          try:
@@ -80,7 +111,7 @@ index fe7101a..00d5f42 100644
                                            "judge_type": judge_type}
              except Exception as e:
                  _log_judge_error(case_id, e)
-@@ -4406,7 +4418,7 @@ def _interpret_agent_verdict(obj, is_bool, jc):
+@@ -4406,7 +4419,7 @@ def _interpret_agent_verdict(obj, is_bool, jc):
      it centrally for every judge type, so an agent judge that ignores its scale
      errors exactly like an LLM judge instead of being silently clamped.
      """
@@ -89,7 +120,7 @@ index fe7101a..00d5f42 100644
      if is_bool:
          if "passed" in obj:
              if not isinstance(obj["passed"], bool):
-@@ -5252,8 +5264,7 @@ def _load_agent_judge(jc, config, project_root=None):
+@@ -5252,8 +5265,7 @@ def _load_agent_judge(jc, config, project_root=None):
                  raise RuntimeError(
                      f"Agent judge '{jc.name}' produced no parseable verdict "
                      f"(no output/score.json, none in stdout): {snippet}")
@@ -100,10 +131,10 @@ index fe7101a..00d5f42 100644
              shutil.rmtree(workspace, ignore_errors=True)
 
 diff --git a/tests/test_agent_judge.py b/tests/test_agent_judge.py
-index 1ba6fa9..1713075 100644
+index 1ba6fa9..6c16719 100644
 --- a/tests/test_agent_judge.py
 +++ b/tests/test_agent_judge.py
-@@ -1321,6 +1321,33 @@ class TestRecordFilesGating:
+@@ -1321,6 +1321,50 @@ class TestRecordFilesGating:
 
  class TestSamples:
 
@@ -133,6 +164,23 @@ index 1ba6fa9..1713075 100644
 +        if len(totals) > 1:
 +            assert rec["stability"]["values"] == totals
 +            assert [r["rationale"] for r in rec["sample_rationales"]] == [prefix[:800]] * len(totals)
++
++    def test_conflicting_total_after_excerpt_keeps_original_score(self, tmp_path):
++        from score import score_cases
++        judge = _agent_judge(feedback_type="int", score_range=[0, 5])
++        judge.score_from_rationale = r"^TOTAL: (\d+)/5"
++        config = _config(judge)
++        case_dir = tmp_path / "case-001"
++        case_dir.mkdir()
++        rationale = "TOTAL: 3/5\n" * 100 + "TOTAL: 2/5"
++        with _patched_runners(_make_fake_runner({"score": 5, "rationale": rationale})):
++            results = score_cases(load_judges(config), [case_dir], config)
++        rec = results["per_case"][case_dir.name][judge.name]
++        assert rec["value"] == 5
++        assert "score_corrections" not in rec
++        assert rec["score_rationale_conflicts"] == [
++            {"sample": 0, "returned": 5, "stated": [2.0, 3.0]}
++        ]
 +
      def test_load_gate_preserves_samples_no_warning(self, capsys):
          """The load gate must NOT warn/ignore samples for agent judges."""
